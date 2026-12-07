@@ -164,7 +164,8 @@ def get_feedback_statistics() -> dict:
     with open(FEEDBACK_LOG_CSV, "r", encoding="utf-8") as f:
         reader = csv.DictReader(f)
         for row in reader:
-            rows.append(row)
+            if row and row.get("class_id") is not None:
+                rows.append(row)
 
     total = len(rows)
     correct = sum(1 for r in rows if r.get("was_correct") == "1")
@@ -172,7 +173,10 @@ def get_feedback_statistics() -> dict:
 
     per_class = {}
     for r in rows:
-        cid = int(r.get("class_id", 0))
+        try:
+            cid = int(r.get("class_id", 0))
+        except (ValueError, TypeError):
+            cid = 0
         label = LABEL_MAP.get(cid, str(cid))
         per_class[label] = per_class.get(label, 0) + 1
 

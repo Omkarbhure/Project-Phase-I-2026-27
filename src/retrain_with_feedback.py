@@ -16,6 +16,7 @@ from sklearn.ensemble import RandomForestClassifier, VotingClassifier
 from sklearn.neural_network import MLPClassifier
 from sklearn.metrics import accuracy_score
 
+import predict
 from dataset_builder import DATASET_PATH
 from predict import load_model, CHARACTER_MODEL_PATH, BASE_DIR
 from feedback_manager import FEEDBACK_LOG_CSV
@@ -151,6 +152,7 @@ def retrain_ensemble_with_feedback(feedback_weight: float = 4.0, random_state: i
 
     if is_promoted:
         joblib.dump(candidate_ensemble, CHARACTER_MODEL_PATH, compress=3)
+        predict._cached_model = None
         print(f"  * Production model artifact promoted to: {os.path.basename(CHARACTER_MODEL_PATH)}")
 
     print("\n" + "=" * 70)

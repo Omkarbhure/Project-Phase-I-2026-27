@@ -97,10 +97,16 @@ def load_model():
                 f"Please run 'python src/train.py' first to train the ensemble model."
             )
         _cached_model = joblib.load(target_path)
+        if hasattr(_cached_model, "n_jobs"):
+            _cached_model.n_jobs = 1
         if hasattr(_cached_model, "named_estimators_"):
             rf = _cached_model.named_estimators_.get("rf")
             if rf is not None and getattr(rf, "n_jobs", None) != 1:
                 rf.n_jobs = 1
+        if hasattr(_cached_model, "estimators_"):
+            for est in _cached_model.estimators_:
+                if hasattr(est, "n_jobs") and getattr(est, "n_jobs", None) != 1:
+                    est.n_jobs = 1
     return _cached_model
 
 

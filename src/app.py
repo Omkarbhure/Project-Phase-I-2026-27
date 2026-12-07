@@ -1,40 +1,63 @@
 import os
 import sys
-import importlib
 import numpy as np
 import pandas as pd
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 import streamlit as st
-from canvas_component import st_responsive_canvas
 
-# Setup path
+# Setup path so sibling modules resolve cleanly regardless of working directory
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
 if CURRENT_DIR not in sys.path:
     sys.path.insert(0, CURRENT_DIR)
 
-import disambiguation
-importlib.reload(disambiguation)
-
-import predict
-importlib.reload(predict)
+from canvas_component import st_responsive_canvas
+from dataset_builder import DATASET_PATH
 from predict import predict_digit, load_model, MODEL_PATH, CHARACTER_MODEL_PATH, LABEL_MAP
-
-import preprocessing
-importlib.reload(preprocessing)
 from preprocessing import preprocess_image, check_drawing_quality
-
 from feedback_manager import save_user_feedback, get_feedback_statistics
 from retrain_with_feedback import retrain_ensemble_with_feedback
-
-import validation
-importlib.reload(validation)
 from validation import validate_digit_input
-
 from ui_helpers import apply_custom_css, render_template
-
-import benchmark
-importlib.reload(benchmark)
 from benchmark import load_benchmark_metrics, generate_benchmark_metrics
+
+
+@st.cache_resource(show_spinner="Loading 48-class ensemble model...")
+def get_cached_model():
+    """Cache the ensemble model across Streamlit reruns and user sessions."""
+    return load_model()
+
+
+def _get_sample_font(size: int):
+    """Return a scalable TrueType font across Windows, Linux, and macOS."""
+    candidate_paths = [
+        "C:\\Windows\\Fonts\\arial.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        "/System/Library/Fonts/Helvetica.ttc",
+    ]
+    for path in candidate_paths:
+        if os.path.exists(path):
+            try:
+                return ImageFont.truetype(path, size)
+            except Exception:
+                continue
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError:
+        return ImageFont.load_default()
+
+
+def _render_sample_glyph(text: str, font_size: int = 90) -> Image.Image:
+    """Render a crisp 140x140 grayscale sample glyph cross-platform."""
+    img = Image.new("L", (140, 140), 0)
+    draw = ImageDraw.Draw(img)
+    font = _get_sample_font(font_size)
+    bbox = draw.textbbox((0, 0), text, font=font)
+    w, h = bbox[2] - bbox[0], bbox[3] - bbox[1]
+    x = (140 - w) // 2 - bbox[0]
+    y = (140 - h) // 2 - bbox[1]
+    draw.text((x, y), text, font=font, fill=255)
+    return img
 
 # -----------------------------
 # Page Configuration & Styling
@@ -122,12 +145,12 @@ with st.expander("📖 View Supported Characters & Validation Rules", expanded=F
 # Model Verification Check
 # -----------------------------
 try:
-    _ = load_model()
+    _ = get_cached_model()
     model_ready = True
 except Exception as e:
     model_ready = False
     st.warning(
-        f"⚠️ **Trained model not found!**\n\n"
+        f"⚠️ **Trained model not found!** ({e})\n\n"
         f"Please run the training script from the terminal:\n"
         f"```bash\npython src/train.py\n```"
     )
@@ -196,10 +219,15 @@ if model_ready:
                 key="char_file_uploader",
             )
             if uploaded_file is not None:
-                selected_image = Image.open(uploaded_file)
-                input_source = "Uploaded Image"
-                if "active_sample" in st.session_state:
-                    del st.session_state["active_sample"]
+                try:
+                    uploaded_img = Image.open(uploaded_file)
+                    uploaded_img.load()
+                    selected_image = ImageOps.exif_transpose(uploaded_img)
+                    input_source = "Uploaded Image"
+                    if "active_sample" in st.session_state:
+                        del st.session_state["active_sample"]
+                except Exception:
+                    st.error("❌ Could not read the uploaded file as a valid PNG/JPG image.")
 
         # --- Sub-tab 3: Test Samples ---
         with tab_samples:
@@ -211,16 +239,7 @@ if model_ready:
             for i, d in enumerate(sample_digits):
                 with d_cols[i]:
                     if st.button(f"**{d}**", key=f"sample_digit_{d}", width="stretch"):
-                        img = Image.new("L", (140, 140), 0)
-                        draw = ImageDraw.Draw(img)
-                        try:
-                            font = ImageFont.truetype("C:\\Windows\\Fonts\\arial.ttf", 90)
-                        except Exception:
-                            font = ImageFont.load_default()
-                        bbox = draw.textbbox((0, 0), d, font=font)
-                        w, h = bbox[2] - bbox[0], bbox[3] - bbox[1]
-                        draw.text(((140 - w) // 2, (140 - h) // 2 - 10), d, font=font, fill=255)
-                        st.session_state["active_sample"] = img
+                        st.session_state["active_sample"] = _render_sample_glyph(d, font_size=90)
                         st.session_state["sample_label"] = f"Digit '{d}'"
 
             st.caption("🔠 **Sample Capital Letters (A–Z)**")
@@ -229,16 +248,7 @@ if model_ready:
             for i, l in enumerate(sample_upper):
                 with u_cols[i]:
                     if st.button(f"**{l}**", key=f"sample_upper_{l}", width="stretch"):
-                        img = Image.new("L", (140, 140), 0)
-                        draw = ImageDraw.Draw(img)
-                        try:
-                            font = ImageFont.truetype("C:\\Windows\\Fonts\\arial.ttf", 85)
-                        except Exception:
-                            font = ImageFont.load_default()
-                        bbox = draw.textbbox((0, 0), l, font=font)
-                        w, h = bbox[2] - bbox[0], bbox[3] - bbox[1]
-                        draw.text(((140 - w) // 2, (140 - h) // 2 - 10), l, font=font, fill=255)
-                        st.session_state["active_sample"] = img
+                        st.session_state["active_sample"] = _render_sample_glyph(l, font_size=85)
                         st.session_state["sample_label"] = f"Capital Letter '{l}'"
 
             st.caption("🔡 **Sample Small Letters (a–z)**")
@@ -247,16 +257,7 @@ if model_ready:
             for i, l in enumerate(sample_lower):
                 with low_cols[i]:
                     if st.button(f"**{l}**", key=f"sample_lower_{l}", width="stretch"):
-                        img = Image.new("L", (140, 140), 0)
-                        draw = ImageDraw.Draw(img)
-                        try:
-                            font = ImageFont.truetype("C:\\Windows\\Fonts\\arial.ttf", 85)
-                        except Exception:
-                            font = ImageFont.load_default()
-                        bbox = draw.textbbox((0, 0), l, font=font)
-                        w, h = bbox[2] - bbox[0], bbox[3] - bbox[1]
-                        draw.text(((140 - w) // 2, (140 - h) // 2 - 10), l, font=font, fill=255)
-                        st.session_state["active_sample"] = img
+                        st.session_state["active_sample"] = _render_sample_glyph(l, font_size=85)
                         st.session_state["sample_label"] = f"Small Letter '{l}'"
 
             st.caption("➕ **Sample Symbols (12 total)**")
@@ -266,16 +267,7 @@ if model_ready:
                 with s_cols[i]:
                     btn_label = f"**\\***" if s == "*" else f"**{s}**"
                     if st.button(btn_label, key=f"sample_symbol_{i}", width="stretch"):
-                        img = Image.new("L", (140, 140), 0)
-                        draw = ImageDraw.Draw(img)
-                        try:
-                            font = ImageFont.truetype("C:\\Windows\\Fonts\\arial.ttf", 90)
-                        except Exception:
-                            font = ImageFont.load_default()
-                        bbox = draw.textbbox((0, 0), s, font=font)
-                        w, h = bbox[2] - bbox[0], bbox[3] - bbox[1]
-                        draw.text(((140 - w) // 2, (140 - h) // 2 - 10), s, font=font, fill=255)
-                        st.session_state["active_sample"] = img
+                        st.session_state["active_sample"] = _render_sample_glyph(s, font_size=90)
                         st.session_state["sample_label"] = f"Symbol '{s}'"
 
             if "active_sample" in st.session_state and selected_image is None:
@@ -378,7 +370,7 @@ if model_ready:
                         st.subheader("📊 Top Predictions")
                         # Top-3 predictions with progress bars (A2 requirement)
                         for r, (char_lbl, prob_val) in enumerate(top_candidates[:3]):
-                            pct = float(prob_val)
+                            pct = min(1.0, max(0.0, float(prob_val)))
                             st.progress(pct, text=f"**#{r+1}** `{char_lbl}` — {pct * 100:.1f}%")
 
                         st.markdown("---")
@@ -401,15 +393,18 @@ if model_ready:
                     f_col1, f_col2 = st.columns([1, 2], gap="large")
                     with f_col1:
                         if st.button("✅ Prediction is Correct", key="btn_feedback_correct", width="stretch"):
-                            save_user_feedback(
-                                original_image=selected_image,
-                                preprocessed_28x28_arr=preprocessed,
-                                true_label=predicted_label,
-                                predicted_label=predicted_label,
-                                was_correct=True,
-                                stroke_data=getattr(canvas_result, "strokes", []) if canvas_result else None
-                            )
-                            st.success(f"Confirmed! Saved as '{predicted_label}' into user feedback dataset.")
+                            try:
+                                save_user_feedback(
+                                    original_image=selected_image,
+                                    preprocessed_28x28_arr=preprocessed,
+                                    true_label=predicted_label,
+                                    predicted_label=predicted_label,
+                                    was_correct=True,
+                                    stroke_data=getattr(canvas_result, "strokes", []) if canvas_result else None
+                                )
+                                st.success(f"Confirmed! Saved as '{predicted_label}' into user feedback dataset.")
+                            except Exception as exc:
+                                st.warning(f"Could not persist feedback on this host: {exc}")
 
                     with f_col2:
                         with st.expander("❌ Wrong? Click to specify the correct character"):
@@ -422,15 +417,18 @@ if model_ready:
                                 key="sb_corrected_choice"
                             )
                             if st.button("Submit Correction", key="btn_submit_correction"):
-                                save_user_feedback(
-                                    original_image=selected_image,
-                                    preprocessed_28x28_arr=preprocessed,
-                                    true_label=corrected_choice,
-                                    predicted_label=predicted_label,
-                                    was_correct=False,
-                                    stroke_data=getattr(canvas_result, "strokes", []) if canvas_result else None
-                                )
-                                st.success(f"Correction recorded! Saved as '{corrected_choice}' into user feedback dataset.")
+                                try:
+                                    save_user_feedback(
+                                        original_image=selected_image,
+                                        preprocessed_28x28_arr=preprocessed,
+                                        true_label=corrected_choice,
+                                        predicted_label=predicted_label,
+                                        was_correct=False,
+                                        stroke_data=getattr(canvas_result, "strokes", []) if canvas_result else None
+                                    )
+                                    st.success(f"Correction recorded! Saved as '{corrected_choice}' into user feedback dataset.")
+                                except Exception as exc:
+                                    st.warning(f"Could not persist correction on this host: {exc}")
         else:
             st.info("👆 Draw a character/symbol, upload an image, or click any sample button above to test recognition!")
 
@@ -445,11 +443,15 @@ if model_ready:
         )
 
         # Load cached benchmark metrics
+        bench_data = {}
         try:
             bench_data = load_benchmark_metrics()
         except Exception:
-            with st.spinner("Generating benchmark evaluation metrics..."):
-                bench_data = generate_benchmark_metrics()
+            if os.path.exists(DATASET_PATH):
+                with st.spinner("Generating benchmark evaluation metrics..."):
+                    bench_data = generate_benchmark_metrics()
+            else:
+                st.warning("⚠️ Precomputed benchmark metrics are unavailable because `models/character_dataset.npz` is not bundled.")
 
         models_meta = bench_data.get("models", {})
 
@@ -562,11 +564,14 @@ if model_ready:
             df_conf.columns = ["True Character", "Mispredicted Character", "Error Count"]
             st.dataframe(df_conf, width="stretch")
 
-        if st.button("🔄 Recompute Benchmarks on Test Set", key="btn_recompute_bench"):
-            with st.spinner("Running full evaluation across test set..."):
-                new_data = generate_benchmark_metrics()
-                st.success("✅ Benchmarks updated successfully!")
-                st.rerun()
+        if os.path.exists(DATASET_PATH):
+            if st.button("🔄 Recompute Benchmarks on Test Set", key="btn_recompute_bench"):
+                with st.spinner("Running full evaluation across test set..."):
+                    new_data = generate_benchmark_metrics()
+                    st.success("✅ Benchmarks updated successfully!")
+                    st.rerun()
+        else:
+            st.info("ℹ️ Displaying precomputed held-out test benchmarks. Live recomputation requires the full dataset (`models/character_dataset.npz`), which is omitted in lightweight cloud deployments.")
 
     # =========================================================
     # TAB 3: USER FEEDBACK & RETRAINING (A4 requirement)
@@ -601,18 +606,28 @@ if model_ready:
         with col_fb_action:
             st.markdown("##### ⚡ Retrain Model with Feedback")
             st.caption("Incorporates all user feedback samples with sample weight = 4.0x into the ensemble.")
-            if st.button("🔄 Retrain Ensemble with User Feedback", key="btn_run_feedback_retrain", width="stretch"):
-                with st.spinner("Retraining ensemble across base dataset + user feedback..."):
-                    val_acc, n_samples, is_promoted = retrain_ensemble_with_feedback()
-                    if is_promoted:
-                        st.success(f"Retraining complete and candidate promoted! {n_samples} user feedback samples integrated. Validation Accuracy: {val_acc:.2f}%")
-                    else:
-                        st.warning(f"Retraining completed ({n_samples} feedback samples, {val_acc:.2f}% accuracy), but did not exceed production baseline. Existing production model retained.")
-                    st.rerun()
+            if os.path.exists(DATASET_PATH):
+                if st.button("🔄 Retrain Ensemble with User Feedback", key="btn_run_feedback_retrain", width="stretch"):
+                    try:
+                        with st.spinner("Retraining ensemble across base dataset + user feedback..."):
+                            val_acc, n_samples, is_promoted = retrain_ensemble_with_feedback()
+                            get_cached_model.clear()
+                            if is_promoted:
+                                st.success(f"Retraining complete and candidate promoted! {n_samples} user feedback samples integrated. Validation Accuracy: {val_acc:.2f}%")
+                            else:
+                                st.warning(f"Retraining completed ({n_samples} feedback samples, {val_acc:.2f}% accuracy), but did not exceed production baseline. Existing production model retained.")
+                            st.rerun()
+                    except Exception as exc:
+                        st.error(f"Retraining failed: {exc}")
+            else:
+                st.info("ℹ️ User feedback is recorded and queued above. Full ensemble retraining requires the 33,600-sample base dataset (`models/character_dataset.npz`), which is omitted in lightweight cloud deployments.")
 
         if stats["recent"]:
             st.markdown("---")
             st.markdown("##### 🕒 Recent Feedback Entries")
-            df_rec = pd.DataFrame(stats["recent"])[["timestamp", "true_label", "predicted_label", "was_correct", "stroke_count"]]
-            df_rec["was_correct"] = df_rec["was_correct"].map({"1": "✅ Correct", "0": "❌ Corrected"})
-            st.dataframe(df_rec, width="stretch")
+            df_rec = pd.DataFrame(stats["recent"])
+            expected_cols = ["timestamp", "true_label", "predicted_label", "was_correct", "stroke_count"]
+            if all(col in df_rec.columns for col in expected_cols):
+                df_rec = df_rec[expected_cols].copy()
+                df_rec["was_correct"] = df_rec["was_correct"].map({"1": "✅ Correct", "0": "❌ Corrected"}).fillna("—")
+                st.dataframe(df_rec, width="stretch")

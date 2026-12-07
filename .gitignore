@@ -19,6 +19,7 @@ models/*.joblib
 models/*.npz
 !models/.gitkeep
 !models/benchmark_metrics.json
+!models/character_ensemble.pkl
 
 # Large Full Datasets (>50MB; use dataset_preview.csv for inspection)
 data/dataset_*.csv
